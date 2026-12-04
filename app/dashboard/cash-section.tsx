@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePlaidLink } from 'react-plaid-link'
 import { createClient } from '@/lib/supabase/client'
-import { Landmark, Plus, RefreshCw, AlertCircle, Info, Link2 } from 'lucide-react'
+import { Landmark, Plus, RefreshCw, AlertCircle, Info, Link2, Settings2, Trash2 } from 'lucide-react'
 
 const supabase = createClient()
 
@@ -121,6 +121,9 @@ export function CashSection() {
   const [syncing, setSyncing] = useState(false)
   const [syncNote, setSyncNote] = useState<string | null>(null)
   const [connections, setConnections] = useState<PlaidConnection[]>([])
+  const [showConnections, setShowConnections] = useState(false)
+  const [impact, setImpact] = useState<Record<string, any>>({})
+  const [removing, setRemoving] = useState<string | null>(null)
 
   const startConnect = async () => {
     setError(null)
@@ -194,6 +197,57 @@ export function CashSection() {
       setError(err?.message || 'Sync failed.')
     } finally {
       setSyncing(false)
+    }
+  }
+
+  /** Asked before the warning is shown, so it states real numbers rather than a generic caution. */
+  const loadImpact = async (id: string) => {
+    try {
+      const res = await fetch(`/api/plaid/connection?item=${encodeURIComponent(id)}`)
+      if (!res.ok) return
+      const summary = await res.json()
+      setImpact((p) => ({ ...p, [id]: summary }))
+    } catch {
+      // A missing impact summary must not block the list from rendering.
+    }
+  }
+
+  const toggleConnections = async () => {
+    const next = !showConnections
+    setShowConnections(next)
+    if (next) connections.forEach((c) => { if (!impact[c.id]) loadImpact(c.id) })
+  }
+
+  const removeConnection = async (c: PlaidConnection) => {
+    const i = impact[c.id]
+    const detail = i
+      ? `${i.accounts?.length ?? 0} account(s) and ${i.transactions ?? 0} transactions` +
+        (i.decided ? `, including ${i.decided} reconciliation decisions` : '')
+      : 'its accounts and transaction history'
+    if (!window.confirm(
+      `Disconnect ${c.institution || 'this bank'}?
+
+This removes ${detail}.
+
+` +
+      `Expenses you already booked stay in your books. This cannot be undone.`,
+    )) return
+
+    setRemoving(c.id); setError(null); setSyncNote(null)
+    try {
+      const res = await fetch('/api/plaid/connection', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ item: c.id, confirm: true }),
+      })
+      const body = await res.json()
+      if (!res.ok) throw new Error(body?.error || 'Could not remove that connection.')
+      setSyncNote(`Disconnected ${body.institution || 'the bank'} — removed ${body.accounts} account(s) and ${body.transactions} transactions.`)
+      await load()
+    } catch (err: any) {
+      setError(err?.message || 'Could not remove that connection.')
+    } finally {
+      setRemoving(null)
     }
   }
 
@@ -331,6 +385,17 @@ export function CashSection() {
             <Link2 className="w-3.5 h-3.5" />
             {connecting ? 'Opening…' : 'Connect bank'}
           </button>
+          {connections.length > 0 && (
+            <button
+              onClick={toggleConnections}
+              title="See and remove connected banks"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold"
+              style={{ border: '1px solid var(--color-border)', color: 'var(--color-navy)', backgroundColor: 'white' }}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              Connections ({connections.length})
+            </button>
+          )}
           <button
             onClick={() => setAdding((v) => !v)}
             title="Record an account by hand instead of connecting it"
@@ -342,6 +407,56 @@ export function CashSection() {
           </button>
         </div>
       </div>
+
+      {showConnections && connections.length > 0 && (
+        <div className="px-5 sm:px-6 py-4" style={{ borderBottom: '1px solid var(--color-border)', backgroundColor: 'var(--color-linen)' }}>
+          <p className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--color-muted)' }}>
+            Connected banks
+          </p>
+          <div className="space-y-2">
+            {connections.map((c) => {
+              const i = impact[c.id]
+              return (
+                <div key={c.id} className="bg-white rounded-lg px-3 py-2.5 flex flex-wrap items-center gap-3"
+                  style={{ border: '1px solid var(--color-border)' }}>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold" style={{ color: 'var(--color-navy)' }}>
+                      {c.institution || 'Bank'}
+                      {c.status !== 'active' && (
+                        <span className="ml-2 font-normal text-xs" style={{ color: '#b45309' }}>
+                          {c.status === 'login_required' ? 'needs sign-in again' : c.status}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs" style={{ color: 'var(--color-muted)' }}>
+                      {i
+                        ? `${i.accounts?.length ?? 0} account${i.accounts?.length === 1 ? '' : 's'}` +
+                          (i.accounts?.length ? ` (${i.accounts.map((a: any) => a.mask ? `••${a.mask}` : a.name).join(', ')})` : '') +
+                          ` · ${i.transactions} transactions` +
+                          (i.decided ? ` · ${i.decided} reconciled` : ' · none reconciled')
+                        : 'Reading…'}
+                      {c.last_synced_at ? ` · synced ${String(c.last_synced_at).slice(0, 10)}` : ' · never synced'}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => removeConnection(c)}
+                    disabled={removing === c.id}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
+                    style={{ border: '1px solid #fecaca', color: '#991b1b', backgroundColor: 'white' }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {removing === c.id ? 'Removing…' : 'Disconnect'}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+          <p className="text-xs mt-2" style={{ color: 'var(--color-muted)' }}>
+            Disconnecting releases the connection at Plaid and deletes its accounts and transaction history here.
+            Expenses you already booked stay in your books.
+          </p>
+        </div>
+      )}
 
       {brokenConnections.length > 0 && (
         <div className="px-5 sm:px-6 py-2.5 text-sm flex items-start gap-2" style={{ backgroundColor: '#fffbeb', color: '#92400e' }}>

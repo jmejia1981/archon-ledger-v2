@@ -3,6 +3,7 @@ import type { AccountBase, RemovedTransaction } from 'plaid/legacy'
 
 import { plaidClient, requireUser, plaidErrorMessage, mapAccountType } from '@/lib/plaid'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { storeAccounts, insertNewTransactions } from '@/lib/bank-sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,6 +40,7 @@ export async function POST() {
 
   let accountsUpdated = 0
   let added = 0
+  let reImported = 0
   let removed = 0
   const errors: string[] = []
 
@@ -64,8 +66,9 @@ export async function POST() {
         updated_at: now,
       }))
       if (accountRows.length > 0) {
-        const { error } = await admin.from('bank_accounts').upsert(accountRows, { onConflict: 'external_id' })
-        if (error) throw error
+        // Reuses an account already held instead of duplicating it under this
+        // connection's own account id. See lib/bank-sync.ts.
+        await storeAccounts(admin, accountRows as any)
         accountsUpdated += accountRows.length
       }
 
@@ -110,9 +113,12 @@ export async function POST() {
           .filter(Boolean) as any[]
 
         if (upserts.length > 0) {
-          const { error } = await admin.from('bank_transactions').upsert(upserts, { onConflict: 'external_id' })
-          if (error) throw error
-          added += d.added.length
+          // Only lines not already held: re-linking re-delivers history under new
+          // ids, and multiplicity is the only way to tell that from a genuine
+          // repeat charge. See lib/bank-sync.ts.
+          const res = await insertNewTransactions(admin, upserts)
+          added += res.inserted
+          reImported += res.skipped
         }
 
         if (d.removed.length > 0) {
@@ -147,6 +153,6 @@ export async function POST() {
     }
   }
 
-  return NextResponse.json({ items: items.length, accounts: accountsUpdated, added, removed, errors })
+  return NextResponse.json({ items: items.length, accounts: accountsUpdated, added, removed, reImported, errors })
 }
 

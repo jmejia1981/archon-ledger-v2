@@ -3,6 +3,7 @@ import { CountryCode, type AccountBase } from 'plaid/legacy'
 
 import { plaidClient, requireUser, plaidErrorMessage, mapAccountType } from '@/lib/plaid'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { storeAccounts } from '@/lib/bank-sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -89,9 +90,14 @@ export async function POST(request: Request) {
     }))
 
     if (rows.length > 0) {
-      const { error: accErr } = await admin
-        .from('bank_accounts')
-        .upsert(rows, { onConflict: 'external_id' })
+      // Reuses the row for an account already held rather than inserting a second
+      // copy under this connection's own account id. See lib/bank-sync.ts.
+      let accErr: { message?: string } | null = null
+      try {
+        await storeAccounts(admin, rows as any)
+      } catch (e: any) {
+        accErr = e
+      }
 
       // The bank is genuinely connected at this point — the access token is
       // stored and the Plaid item exists. Failing the whole request here would
