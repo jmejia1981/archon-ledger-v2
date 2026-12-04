@@ -29,6 +29,7 @@ export async function POST(request: Request) {
 
   const plaid = plaidClient()
   const admin = createAdminClient()
+  let superseded = 0
 
   try {
     const exchange = await plaid.itemPublicTokenExchange({ public_token: publicToken })
@@ -99,6 +100,36 @@ export async function POST(request: Request) {
         accErr = e
       }
 
+      // Re-linking a bank the person is already connected to means "refresh this
+      // connection", not "add a second one". Without this, reconnecting after a
+      // password change leaves both Items live, each pulling the same accounts on
+      // every sync and fighting over which one owns them.
+      //
+      // Run only after storeAccounts has pointed the accounts at the new Item, so
+      // nothing is left referencing an Item about to disappear. Transactions hang
+      // off the account, not the Item, so none of the history moves or is lost.
+      if (!accErr && institutionId) {
+        const { data: stale } = await admin
+          .from('plaid_items')
+          .select('id, access_token, item_id')
+          .eq('institution_id', institutionId)
+          .neq('item_id', itemId)
+
+        for (const old of stale || []) {
+          try {
+            await plaid.itemRemove({ access_token: old.access_token })
+          } catch (err: any) {
+            // Already gone at Plaid is the desired state; anything else is logged
+            // and the row still goes, because leaving it would resurrect the
+            // duplicate on the next sync.
+            console.error('plaid/exchange: releasing superseded item:', plaidErrorMessage(err))
+          }
+          const { error: delErr } = await admin.from('plaid_items').delete().eq('id', old.id)
+          if (delErr) console.error('plaid/exchange: deleting superseded item:', delErr.message)
+          else superseded += 1
+        }
+      }
+
       // The bank is genuinely connected at this point — the access token is
       // stored and the Plaid item exists. Failing the whole request here would
       // tell the user nothing was linked while a live credential sat in the
@@ -122,7 +153,7 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json({ linked: rows.length, institution: institutionName })
+    return NextResponse.json({ linked: rows.length, institution: institutionName, superseded })
   } catch (err: any) {
     console.error('plaid/exchange:', plaidErrorMessage(err))
     return NextResponse.json({ error: plaidErrorMessage(err) }, { status: 502 })
