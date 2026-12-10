@@ -131,16 +131,23 @@ export function generateProposalPDF(data: ProposalData) {
     return 5
   }
 
-  // Draw a bullet list; handles page breaks mid-list
-  const drawBulletList = (items: string[]) => {
-    items.forEach((item) => {
-      const lines = doc.splitTextToSize(item, contentWidth - 4)
-      const lineHeight = lines.length * 3.5 + 1
-      checkPageBreak(lineHeight)
-      doc.text(lines, margin + 2, yPosition)
-      yPosition += lineHeight
+  const LINE_HEIGHT = 3.5      // mm per wrapped line at 9pt
+  const PARAGRAPH_GAP = 3      // mm of blank space between paragraphs
+
+  // Draw each entry as its own paragraph with a gap after it; handles page breaks
+  const drawParagraphs = (paragraphs: string[], indent = 0) => {
+    paragraphs.forEach((para, i) => {
+      const lines: string[] = doc.splitTextToSize(para, contentWidth - indent)
+      lines.forEach((line) => {
+        checkPageBreak(LINE_HEIGHT)
+        doc.text(line, margin + indent, yPosition)
+        yPosition += LINE_HEIGHT
+      })
+      if (i < paragraphs.length - 1) yPosition += PARAGRAPH_GAP
     })
   }
+
+  const drawBulletList = (items: string[]) => drawParagraphs(items, 2)
 
   // ── Page 1 header ──────────────────────────────────────────────────────────
 
@@ -377,13 +384,8 @@ export function generateProposalPDF(data: ProposalData) {
 
   if (data.terms) {
     drawSectionHeader('TERMS & CONDITIONS')
-    const termsLines = doc.splitTextToSize(data.terms, contentWidth)
-    // Draw line by line with page break checks
-    termsLines.forEach((line: string) => {
-      checkPageBreak(4)
-      doc.text(line, margin, yPosition)
-      yPosition += 3.5
-    })
+    const termsParagraphs = data.terms.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+    drawParagraphs(termsParagraphs)
     yPosition += 5
   }
 
