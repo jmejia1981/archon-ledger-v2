@@ -132,18 +132,34 @@ export function generateProposalPDF(data: ProposalData) {
   }
 
   const LINE_HEIGHT = 3.5      // mm per wrapped line at 9pt
-  const PARAGRAPH_GAP = 3      // mm of blank space between paragraphs
+  const LINE_GAP = 1           // mm between consecutive typed lines
+  const PARAGRAPH_GAP = 4      // mm for a blank line typed between paragraphs
 
-  // Draw each entry as its own paragraph with a gap after it; handles page breaks
-  const drawParagraphs = (paragraphs: string[], indent = 0) => {
-    paragraphs.forEach((para, i) => {
-      const lines: string[] = doc.splitTextToSize(para, contentWidth - indent)
+  const isBullet = (s: string) => /^[-•*–]/.test(s)
+  // "2. Storage Room", "General Conditions" — not a wrapped continuation line
+  const isHeading = (s: string) => /^\d+[.)]\s/.test(s) || (s.length <= 60 && !/[.,;:]$/.test(s))
+
+  // Draw typed lines as written. A paragraph gap goes where a blank line was
+  // typed, and where a bulleted list ends and a heading/paragraph begins.
+  // Handles page breaks line by line.
+  const drawParagraphs = (typedLines: string[], indent = 0) => {
+    let drawnAny = false
+    let blankPending = false
+    let prevBullet = false
+    typedLines.forEach((raw) => {
+      const text = raw.trim()
+      if (!text) { blankPending = true; return }
+      const bullet = isBullet(text)
+      if (drawnAny) yPosition += (blankPending || (prevBullet && !bullet && isHeading(text))) ? PARAGRAPH_GAP : LINE_GAP
+      blankPending = false
+      prevBullet = bullet
+      const lines: string[] = doc.splitTextToSize(text, contentWidth - indent)
       lines.forEach((line) => {
         checkPageBreak(LINE_HEIGHT)
         doc.text(line, margin + indent, yPosition)
         yPosition += LINE_HEIGHT
       })
-      if (i < paragraphs.length - 1) yPosition += PARAGRAPH_GAP
+      drawnAny = true
     })
   }
 
@@ -293,19 +309,19 @@ export function generateProposalPDF(data: ProposalData) {
 
   // ── Sections ───────────────────────────────────────────────────────────────
 
-  if (data.scopeOfWork && data.scopeOfWork.length > 0) {
+  if (hasText(data.scopeOfWork)) {
     drawSectionHeader('SCOPE OF WORK')
     drawBulletList(data.scopeOfWork)
     yPosition += 6
   }
 
-  if (data.inclusions && data.inclusions.length > 0) {
+  if (hasText(data.inclusions)) {
     drawSectionHeader('INCLUSIONS')
     drawBulletList(data.inclusions)
     yPosition += 4
   }
 
-  if (data.exclusions && data.exclusions.length > 0) {
+  if (hasText(data.exclusions)) {
     drawSectionHeader('EXCLUSIONS')
     drawBulletList(data.exclusions)
     yPosition += 4
@@ -384,8 +400,7 @@ export function generateProposalPDF(data: ProposalData) {
 
   if (data.terms) {
     drawSectionHeader('TERMS & CONDITIONS')
-    const termsParagraphs = data.terms.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-    drawParagraphs(termsParagraphs)
+    drawParagraphs(data.terms.split(/\r?\n/))
     yPosition += 5
   }
 
@@ -461,4 +476,8 @@ function formatCurrency(amount: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(amount)
+}
+
+function hasText(lines?: string[]): lines is string[] {
+  return !!lines && lines.some((l) => l.trim() !== '')
 }

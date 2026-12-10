@@ -307,9 +307,10 @@ export default function ProposalDetailPage() {
 
   const buildPDFPayload = async () => {
     if (!proposal) return null
-    const scopeOfWork = (proposal.scope_of_work || '').split('\n').map(s => s.trim()).filter(s => s)
-    const inclusions = (proposal.inclusions || '').split('\n').map(s => s.trim()).filter(s => s)
-    const exclusions = (proposal.exclusions || '').split('\n').map(s => s.trim()).filter(s => s)
+    // Keep blank lines: the PDF turns them into paragraph gaps
+    const scopeOfWork = (proposal.scope_of_work || '').split(/\r?\n/)
+    const inclusions = (proposal.inclusions || '').split(/\r?\n/)
+    const exclusions = (proposal.exclusions || '').split(/\r?\n/)
 
     let logoImage: string | undefined
     try {

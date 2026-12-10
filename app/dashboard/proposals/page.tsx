@@ -347,19 +347,10 @@ export default function ProposalsPage() {
 
       const items = itemsData || []
 
-      // Parse scope, inclusions, exclusions from newline-separated text
-      const scopeOfWork = (fullProposal?.scope_of_work || '')
-        .split('\n')
-        .map((s: string) => s.trim())
-        .filter((s: string) => s)
-      const inclusions = (fullProposal?.inclusions || '')
-        .split('\n')
-        .map((s: string) => s.trim())
-        .filter((s: string) => s)
-      const exclusions = (fullProposal?.exclusions || '')
-        .split('\n')
-        .map((s: string) => s.trim())
-        .filter((s: string) => s)
+      // Keep blank lines: the PDF turns them into paragraph gaps
+      const scopeOfWork = (fullProposal?.scope_of_work || '').split(/\r?\n/)
+      const inclusions = (fullProposal?.inclusions || '').split(/\r?\n/)
+      const exclusions = (fullProposal?.exclusions || '').split(/\r?\n/)
 
       // Fetch and convert header image to base64
       let logoImage: string | undefined
